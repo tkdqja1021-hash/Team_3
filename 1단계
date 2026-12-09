@@ -1,0 +1,316 @@
+pacman::p_load(haven,openxlsx,psych,dplyr,readxl)
+
+# 1) 고령 인구 밀도--------------
+
+# population: 행안부 데이터 로드&변수 정리
+
+population <- read.csv("행정안전부_지역별 연령별 주민등록 인구현황.csv",
+                       fileEncoding = "CP949",
+                       check.names = FALSE)
+
+View(population)
+names(population)
+
+population <- population[, !grepl("^.{6}[남여]", names(population))]
+
+# population2: 연도별 행정구역별 고령인구비율
+
+population2 <- data.frame()
+
+for (year in 2022:2024) {
+  total <- as.numeric(gsub(",", "", population[[paste0(year, "년_거주자_총인구수")]]))
+  elderly <- rowSums(sapply(63:70, function(i) {
+    col <- i + (year - 2024) * 23
+    as.numeric(gsub(",", "", population[[col]]))
+  }), na.rm = TRUE)
+  
+  temp <- data.frame(
+    연도 = year,
+    행정구역 = population$행정구역,
+    고령인구비율 = elderly / total * 100
+  )
+  
+  population2 <- rbind(population2, temp)
+}
+
+View(population2)
+names(population2)
+
+# population3: 행정구역별 고령인구비율
+
+population3 <- aggregate(고령인구비율 ~ 행정구역, data = population2, mean)
+
+View(population3)
+names(population3)
+
+population3 <- population3 %>%
+  rename(시도명 = 행정구역) %>%
+  mutate(시도명 = gsub("\\s*\\(.*\\)", "", 시도명))
+
+population3 <- population3 %>%
+  rename('고령 인구 밀도' = '고령인구비율')
+
+# 고령 인구 밀도 저장
+
+write.csv(population3, "1 고령 인구 밀도.csv",
+          row.names = FALSE,
+          fileEncoding = "CP949")
+
+# 2) 안전 인프라 부족도--------
+
+# protectedzone: 노인보호구역 데이터 로드&변수 정리
+
+protectedzone <- read.csv("전국노인장애인보호구역표준데이터.csv",
+                       fileEncoding = "CP949",
+                       check.names = FALSE)
+
+View(protectedzone)
+names(protectedzone)
+
+# protectedzone2: 시도별 노인보호구역 개수
+
+protectedzone2 <- protectedzone %>%
+  filter(장소유형코드 == 2) %>%
+  group_by(시도명) %>%
+  summarise(노인보호구역_개수 = n())
+
+View(protectedzone2)
+names(protectedzone2)
+
+# crosswalk: 횡단보도 데이터 로드&변수 정리
+
+crosswalk <- read.csv("전국횡단보도표준데이터.csv",
+                      fileEncoding = "CP949",
+                      check.names = FALSE)
+
+View(crosswalk)
+names(crosswalk)
+
+#crosswalk2: 시도별 횡단보도 개수
+
+crosswalk2 <- crosswalk %>%
+  group_by(시도명) %>%
+  summarise(횡단보도_개수 = n())
+
+View(crosswalk2)
+names(crosswalk2)
+
+# crosswalk3: 시도별 횡단보도 개수 + 신호등 유무
+
+crosswalk3 <- crosswalk %>%
+  group_by(시도명) %>%
+  summarise(
+    횡단보도신호등_개수 = sum(1 + (보행자신호등유무 == "Y"), na.rm = TRUE)
+  )
+
+# trafficsignal: 신호등 데이터 로드&변수 정리
+
+trafficsignal <- read.csv("전국신호등표준데이터.csv",
+                          fileEncoding = "CP949",
+                          check.names = FALSE)
+
+View(trafficsignal)
+names(trafficsignal)
+
+# trafficsignal2: 시도별 신호등 개수
+
+trafficsignal2 <- trafficsignal %>%
+  group_by(시도명) %>%
+  summarise(신호등_개수 = n())
+
+View(trafficsignal2)
+names(trafficsignal2)
+
+# safe: population3 + protectedzone2 + crosswalk2 + trafficsignal2
+
+safe <- population3 %>%
+  left_join(protectedzone2, by = "시도명") %>%
+  left_join(crosswalk2, by = "시도명") %>%
+  left_join(trafficsignal2, by = "시도명") %>%
+  select(시도명, 노인보호구역_개수, 횡단보도_개수,
+         신호등_개수, 고령인구비율)
+
+# safe2: population3 + protectedzone2 + crosswalk3 + trafficsignal2
+
+safe2 <- population3 %>%
+  left_join(protectedzone2, by = "시도명") %>%
+  left_join(crosswalk3, by = "시도명") %>%
+  left_join(trafficsignal2, by = "시도명") %>%
+  select(시도명, 노인보호구역_개수, 횡단보도신호등_개수, 고령인구비율)
+
+# safe3: 안전 인프라 부족도_safe
+
+safe$`안전 인프라 비율` <- 
+  (safe$노인보호구역_개수 + safe$횡단보도_개수 + safe$신호등_개수) /
+  safe$고령인구비율
+
+safe$정규화 <- 
+  (safe$`안전 인프라 비율` - min(safe$`안전 인프라 비율`, na.rm = TRUE)) /
+  (max(safe$`안전 인프라 비율`, na.rm = TRUE) - min(safe$`안전 인프라 비율`, na.rm = TRUE))
+
+safe$`안전 인프라 부족도` <- 1 - safe$정규화
+
+safe3 <- safe %>%
+  select(시도명, `안전 인프라 부족도`)
+
+View(safe3)
+
+# safe4: 안전 인프라 부족도_safe2
+
+safe2$`안전 인프라 비율` <- 
+  (safe2$노인보호구역_개수 + safe2$횡단보도신호등_개수) / safe2$고령인구비율
+
+safe2$정규화 <- 
+  (safe2$`안전 인프라 비율` - min(safe2$`안전 인프라 비율`, na.rm = TRUE)) /
+  (max(safe2$`안전 인프라 비율`, na.rm = TRUE) - min(safe2$`안전 인프라 비율`, na.rm = TRUE))
+
+safe2$`안전 인프라 부족도` <- 1 - safe2$정규화
+
+safe4 <- safe2 %>%
+  select(시도명, `안전 인프라 부족도`)
+
+View(safe4)
+
+# 안전 인프라 부족도 저장
+
+write.csv(safe4, "2 안전 인프라 부족도.csv",
+          row.names = FALSE,
+          fileEncoding = "CP949")
+
+# 3) 보행노인 중상사망 건수----------
+
+# accident: TAAS 데이터 로드&변수 정리
+
+accident <- read_excel("도로교통공단_TAAS_보행노인사고 교통사고 다발지역.xlsx")
+
+accident <- accident %>%
+  filter(시군구 != "합계") %>%
+  group_by(시도, 연도) %>%
+  summarise(
+    across(c(`합계`, `2022`, `2023`, `2024`),
+           ~ sum(.x, na.rm = TRUE)),
+    .groups = "drop"
+  )
+
+names(accident)
+View(accident)
+
+# accident2: 지역별 중상사망 사고 건수
+
+accident2 <- accident %>%
+  filter(연도 %in% c("사망[명]", "(중상자[명])")) %>%
+  group_by(시도) %>%
+  summarise(
+    `2022` = sum(`2022`[연도 == "사망[명]"], na.rm = TRUE) +
+      sum(`2022`[연도 == "(중상자[명])"], na.rm = TRUE),
+    
+    `2023` = sum(`2023`[연도 == "사망[명]"], na.rm = TRUE) +
+      sum(`2023`[연도 == "(중상자[명])"], na.rm = TRUE),
+    
+    `2024` = sum(`2024`[연도 == "사망[명]"], na.rm = TRUE) +
+      sum(`2024`[연도 == "(중상자[명])"], na.rm = TRUE),
+    
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `3년 평균 사망+중상자` = rowMeans(across(c(`2022`, `2023`, `2024`)))
+  ) %>%
+  arrange(desc(`3년 평균 사망+중상자`))
+
+names(accident2)
+View(accident2)
+
+#accident3: accident2 수정본
+
+accident3 <- accident2 %>%
+  select(
+    시도명 = 시도,
+    `보행노인 중상사망 건수` = `3년 평균 사망+중상자`
+  )
+
+accident3 <- accident3 %>%
+  mutate(시도명 = recode(시도명,
+                      "경기" = "경기도",
+                      "서울" = "서울특별시",
+                      "부산" = "부산광역시",
+                      "경남" = "경상남도",
+                      "경북" = "경상북도",
+                      "충남" = "충청남도",
+                      "전남" = "전라남도",
+                      "대구" = "대구광역시",
+                      "전북" = "전북특별자치도",
+                      "충북" = "충청북도",
+                      "강원" = "강원특별자치도",
+                      "인천" = "인천광역시",
+                      "대전" = "대전광역시",
+                      "광주" = "광주광역시",
+                      "울산" = "울산광역시",
+                      "제주" = "제주특별자치도",
+                      "세종" = "세종특별자치시"
+  ))
+
+View(accident3)
+
+# 보행노인 중상사망 건수 저장
+
+write.csv(
+  accident3, "3 보행노인 중상사망 건수.csv",
+  row.names = FALSE,
+  fileEncoding = "CP949"
+)
+
+# 4) 보행위험노출지수-----
+
+# TVI: population3 + safe4 + accident3
+
+TVI <- population3 %>%
+  full_join(safe4, by = "시도명") %>%
+  full_join(accident3, by = "시도명") %>%
+  select(
+    시도명,
+    '고령 인구 밀도',
+    '안전 인프라 부족도',
+    '보행노인 중상사망 건수'
+  )
+
+TVI <- TVI %>%
+  filter(시도명 != "전국")
+
+View(TVI)
+
+# TVI2: 고령 인구 밀도, 보행노인 중상사망 건수 정규화
+
+TVI2 <- TVI %>%
+  mutate(
+    `고령 인구 밀도` = 
+      (`고령 인구 밀도` - min(`고령 인구 밀도`, na.rm = TRUE)) /
+      (max(`고령 인구 밀도`, na.rm = TRUE) - min(`고령 인구 밀도`, na.rm = TRUE)),
+    
+    `보행노인 중상사망 건수` =
+      (`보행노인 중상사망 건수` - min(`보행노인 중상사망 건수`, na.rm = TRUE)) /
+      (max(`보행노인 중상사망 건수`, na.rm = TRUE) - min(`보행노인 중상사망 건수`, na.rm = TRUE))
+  )
+
+View(TVI2)
+
+# TVI3: 가중치 없이 보행위험노출지수 계산
+
+TVI3 <- TVI2 %>%
+  mutate(
+    보행위험노출지수 = (
+      `고령 인구 밀도` +
+        `안전 인프라 부족도` +
+        `보행노인 중상사망 건수`
+    ) * 100
+  )
+
+View(TVI3)
+
+# 보행위험노출지수 저장
+
+write.csv(
+  TVI3, "보행위험노출지수_임시.csv",
+  row.names = FALSE,
+  fileEncoding = "CP949"
+)
+
