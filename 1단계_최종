@@ -1,0 +1,428 @@
+pacman::p_load(haven,openxlsx,psych,dplyr,readxl,tidyr)
+
+# 1. 고령 인구 비율----
+
+# exposure: 행정동별 연령별 인구현황 통합본
+
+files <- list.files(pattern = "^202212_202412_연령별인구현황_연간_.*\\.csv$")
+
+exposure <- bind_rows(lapply(files, function(x) {
+  read.csv(x,
+           fileEncoding = "CP949",
+           check.names = FALSE,
+           colClasses = "character")
+}))
+
+exposure$행정구역 <- sub(" \\(.*", "", exposure$행정구역)
+
+# exposure2: 총인구수, 65세 이상 인구수 칼럼만 선택
+
+exposure2 <- exposure %>%
+  select(
+    행정구역,
+    `2022년_계_총인구수`, `2023년_계_총인구수`, `2024년_계_총인구수`,
+    matches("^(2022|2023|2024)년_계_(65~69|70~74|75~79|80~84|85~89|90~94|95~99|100세 이상)")
+  )
+
+for (year in 2022:2024) {
+  cols <- paste0(year, "년_계_",
+                 c("65~69세", "70~74세", "75~79세", "80~84세",
+                   "85~89세", "90~94세", "95~99세", "100세 이상"))
+  
+  exposure[[paste0(year, "년_계_65세 이상")]] <-
+    rowSums(sapply(exposure[, cols], function(x) {
+      as.numeric(gsub(",", "", x))
+    }), na.rm = TRUE)
+}
+
+exposure2 <- exposure %>%
+  select(
+    행정구역,
+    `2022년_계_총인구수`, `2022년_계_65세 이상`,
+    `2023년_계_총인구수`, `2023년_계_65세 이상`,
+    `2024년_계_총인구수`, `2024년_계_65세 이상`
+  ) %>%
+  mutate(
+    across(-행정구역, ~ as.numeric(gsub(",", "", .x))),
+    행정구역 = as.character(행정구역)
+  )
+
+# 행정구역명이 변경된 데이터 통합
+
+exposure2 <- exposure2 %>%
+  mutate(
+    행정구역 = trimws(행정구역),
+    행정구역 = case_when(
+      grepl("^강원도", 행정구역) ~ sub("^강원도", "강원특별자치도", 행정구역),
+      grepl("^전라북도", 행정구역) ~ sub("^전라북도", "전북특별자치도", 행정구역),
+      행정구역 == "경상북도 군위군" ~ "대구광역시 군위군",
+      TRUE ~ 행정구역
+    )
+  )
+
+exposure2 <- exposure2 %>%
+  group_by(행정구역) %>%
+  summarise(across(where(is.numeric), sum), .groups = "drop")
+
+exposure2 <- exposure2 %>%
+  mutate(
+    `2024년_계_총인구수` = ifelse(
+      행정구역 == "경기도 부천시",
+      `2024년_계_총인구수` +
+        sum(`2024년_계_총인구수`[grepl("^경기도 부천시 (원미구|소사구|오정구)$", 행정구역)]),
+      `2024년_계_총인구수`
+    ),
+    `2024년_계_65세 이상` = ifelse(
+      행정구역 == "경기도 부천시",
+      `2024년_계_65세 이상` +
+        sum(`2024년_계_65세 이상`[grepl("^경기도 부천시 (원미구|소사구|오정구)$", 행정구역)]),
+      `2024년_계_65세 이상`
+    )
+  ) %>%
+  filter(!grepl("^경기도 부천시 (원미구|소사구|오정구)$", 행정구역))
+
+# exposure3: 3년치 합산
+
+exposure3 <- exposure2 %>%
+  mutate(
+    총인구수 = `2022년_계_총인구수` + `2023년_계_총인구수` + `2024년_계_총인구수`,
+    `65세 이상 인구수` = `2022년_계_65세 이상` + `2023년_계_65세 이상` + `2024년_계_65세 이상`
+  ) %>%
+  select(행정구역, 총인구수, `65세 이상 인구수`)
+
+# exposure4: 고령 인구 비율 산출
+
+exposure4 <- exposure3 %>%
+  mutate(`고령 인구 비율` = (`65세 이상 인구수` / 총인구수) * 100) %>%
+  select(행정구역, `고령 인구 비율`)
+
+# 고령 인구 비율 저장
+
+write.csv(exposure3, "고령 인구 비율.csv",
+          row.names = FALSE,
+          fileEncoding = "CP949")
+
+wb <- createWorkbook()
+
+addWorksheet(wb, "exposure")
+writeData(wb, "exposure", exposure)
+
+addWorksheet(wb, "exposure2")
+writeData(wb, "exposure2", exposure2)
+
+addWorksheet(wb, "exposure3")
+writeData(wb, "exposure3", exposure3)
+
+addWorksheet(wb, "exposure4")
+writeData(wb, "exposure4", exposure4)
+
+saveWorkbook(wb, "exposure.xlsx", overwrite = TRUE)
+
+# 2. 안전 인프라 부족도----
+
+# 1) 횡단보도 개수
+
+crosswalk <- read.csv("횡단보도_시군구별_개수_최종.csv",
+                      fileEncoding = "UTF-8",
+                      check.names = FALSE,
+                      colClasses = "character")
+
+crosswalk <- crosswalk %>%
+  mutate(행정구역 = paste(시도명, 시군구명)) %>%
+  select(행정구역, `횡단보도 개수`)
+
+crosswalk <- crosswalk %>%
+  mutate(`횡단보도 개수` = as.numeric(gsub(",", "", `횡단보도 개수`)))
+
+# 2) 카메라 개수
+
+# camera: 전국무인교통단속카메라표준데이터에서 필요한 칼럼 추출
+
+camera <- read.csv("전국무인교통단속카메라표준데이터.csv",
+                   fileEncoding = "CP949",
+                   check.names = FALSE,
+                   colClasses = "character")
+
+camera <- camera %>%
+  mutate(행정구역 = paste(시도명, 시군구명)) %>%
+  select(
+    무인교통단속카메라관리번호,
+    행정구역,
+    보호구역구분,
+    설치연도
+  )
+
+# camera2: camera 필터링
+
+camera2 <- camera %>%
+  filter(
+    보호구역구분 == "1",
+    !is.na(설치연도),
+    설치연도 != "",
+    as.numeric(설치연도) <= 2024
+  )
+
+# camera3: 시군구별 카메라 개수 합산
+
+camera3 <- camera2 %>%
+  group_by(행정구역) %>%
+  summarise(`카메라 개수` = n(), .groups = "drop")
+
+# 3) 행정구역 면적
+
+# area: 행정구역별 위경도 데이터에서 필요한 칼럼 추출
+
+area <- read.csv("행정구역별 면적.csv",
+                 fileEncoding = "CP949",
+                 check.names = FALSE,
+                 colClasses = "character") %>%
+  select(시도명, 시군구명, 면적_km2)
+
+# area2: 행정구역 칼럼 생성
+
+area2 <- area %>%
+  mutate(행정구역 = paste(시도명, 시군구명)) %>%
+  rename(`행정구역 면적` = 면적_km2) %>%
+  select(행정구역, `행정구역 면적`)
+
+# 4) 안전 인프라 부족도
+
+probability <- area2 %>%
+  left_join(crosswalk, by = "행정구역") %>%
+  left_join(camera3, by = "행정구역") %>%
+  mutate(
+    `횡단보도 개수` = as.numeric(`횡단보도 개수`),
+    `카메라 개수` = as.numeric(`카메라 개수`),
+    `횡단보도 개수` = coalesce(`횡단보도 개수`, 0),
+    `카메라 개수` = coalesce(`카메라 개수`, 0),
+    시설밀도 = (`횡단보도 개수` + `카메라 개수`) /
+      as.numeric(`행정구역 면적`),
+    정규화 = (시설밀도 - min(시설밀도, na.rm = TRUE)) /
+      (max(시설밀도, na.rm = TRUE) - min(시설밀도, na.rm = TRUE)),
+    `안전 인프라 부족도` = 1 - 정규화
+  ) %>%
+  select(행정구역, `안전 인프라 부족도`)
+
+# 안전 인프라 부족도 저장
+
+write.csv(probability, "안전 인프라 부족도.csv",
+          row.names = FALSE,
+          fileEncoding = "CP949")
+
+wb2 <- createWorkbook()
+
+addWorksheet(wb2, "crosswalk")
+writeData(wb2, "crosswalk", crosswalk)
+
+addWorksheet(wb2, "camera")
+writeData(wb2, "camera", camera)
+
+addWorksheet(wb2, "camera2")
+writeData(wb2, "camera2", camera2)
+
+addWorksheet(wb2, "camera3")
+writeData(wb2, "camera3", camera3)
+
+addWorksheet(wb2, "area")
+writeData(wb2, "area", area)
+
+addWorksheet(wb2, "area2")
+writeData(wb2, "area2", area2)
+
+addWorksheet(wb2, "probability")
+writeData(wb2, "probability", probability)
+
+saveWorkbook(wb2, "probability.xlsx", overwrite = TRUE)
+
+# 3. 보행위험노출지수----
+
+# 1) 데이터 결합 및 정규화
+
+TVI <- exposure4 %>%
+  select(행정구역, `고령 인구 비율`) %>%
+  inner_join(
+    probability %>% select(행정구역, `안전 인프라 부족도`),
+    by = "행정구역"
+  ) %>%
+  mutate(
+    `고령 인구 비율` = as.numeric(`고령 인구 비율`),
+    `안전 인프라 부족도` = as.numeric(`안전 인프라 부족도`),
+    `고령 인구 비율` = (`고령 인구 비율` - min(`고령 인구 비율`, na.rm = TRUE)) /
+      (max(`고령 인구 비율`, na.rm = TRUE) - min(`고령 인구 비율`, na.rm = TRUE))
+  )
+
+# 2) 엔트로피 가중치 산출
+
+X <- as.matrix(TVI_data[, c("고령 인구 비율", "안전 인프라 부족도")])
+
+P <- sweep(X, 2, colSums(X), "/")
+P[!is.finite(P)] <- 0
+
+entropy <- -(1 / log(nrow(P))) *
+  colSums(ifelse(P > 0, P * log(ifelse(P > 0, P, 1)), 0))
+
+diversity <- 1 - entropy
+weight <- diversity / sum(diversity)
+
+# 3) 가중치 확인
+
+weights <- data.frame(
+  지표 = colnames(X),
+  가중치 = as.numeric(weight)
+)
+
+print(weights)
+
+# 4) 보행위험노출지수 산출
+
+TVI2 <- TVI %>%
+  mutate(
+    TVI = (`고령 인구 비율` * weight[1] +
+             `안전 인프라 부족도` * weight[2]) * 100
+  ) %>%
+  select(행정구역, TVI)
+
+# 보행위험노출지수 저장
+
+write.csv(TVI2, "보행위험노출지수.csv",
+          row.names = FALSE,
+          fileEncoding = "CP949")
+
+wb3 <- createWorkbook()
+
+addWorksheet(wb3, "TVI")
+writeData(wb3, "TVI", TVI)
+
+addWorksheet(wb3, "TVI2")
+writeData(wb3, "TVI2", TVI2)
+
+saveWorkbook(wb3, "TVI.xlsx", overwrite = TRUE)
+
+# 4. 보행노인 중상사망률 및 치사율----
+
+# 1) accident: 사고 데이터셋
+
+accident <- read_excel(file.choose())
+
+accident <- accident %>%
+  mutate(
+    across(c(시도, 시군구, 연도), ~ trimws(as.character(.x))),
+    시도 = recode(
+      시도,
+      "서울" = "서울특별시",
+      "부산" = "부산광역시",
+      "대구" = "대구광역시",
+      "인천" = "인천광역시",
+      "광주" = "광주광역시",
+      "대전" = "대전광역시",
+      "울산" = "울산광역시",
+      "세종" = "세종특별자치시",
+      "경기" = "경기도",
+      "강원" = "강원특별자치도",
+      "충북" = "충청북도",
+      "충남" = "충청남도",
+      "전북" = "전북특별자치도",
+      "전남" = "전라남도",
+      "경북" = "경상북도",
+      "경남" = "경상남도",
+      "제주" = "제주특별자치도"
+    ),
+    행정구역 = paste(시도, 시군구),
+    `3년 합계` = rowSums(
+      across(c(`2022`, `2023`, `2024`),
+             ~ as.numeric(gsub(",", "", as.character(.x)))),
+      na.rm = TRUE
+    )
+  ) %>%
+  filter(시도 != "합계", 시군구 != "합계") %>%
+  select(행정구역, 연도, `3년 합계`) %>%
+  pivot_wider(names_from = 연도, values_from = `3년 합계`) %>%
+  rename(
+    사고건수 = `사고[건]`,
+    사망자 = `사망[명]`,
+    중상자 = `(중상자[명])`
+  ) %>%
+  select(행정구역, 사고건수, 사망자, 중상자)
+
+# 2) 보행노인 중상·사망률
+
+severity <- accident %>%
+  left_join(
+    exposure3 %>% select(행정구역, `65세 이상 인구수`),
+    by = "행정구역"
+  ) %>%
+  mutate(
+    `보행노인 중상사망률` =
+      (중상자 + 사망자) / as.numeric(`65세 이상 인구수`) * 100000
+  ) %>%
+  select(행정구역, `보행노인 중상사망률`)
+
+# 3) 치사율
+
+fatality <- accident %>%
+  mutate(
+    치사율 = 사망자 / 사고건수 * 100
+  ) %>%
+  select(행정구역, 치사율)
+
+# 4) 사고율
+
+rate <- accident %>%
+  left_join(
+    exposure3 %>% select(행정구역, `65세 이상 인구수`),
+    by = "행정구역"
+  ) %>%
+  mutate(
+    사고율 = 사고건수 / as.numeric(`65세 이상 인구수`) * 100000
+  ) %>%
+  select(행정구역, 사고율)
+
+# 보행노인 중상·사망률 및 치사율 + 사고율 저장
+
+accident_outcome <- severity %>%
+  left_join(fatality, by = "행정구역") %>%
+  left_join(rate, by = "행정구역") %>%
+  select(행정구역, `보행노인 중상사망률`, 치사율, 사고율)
+
+write.csv(accident_outcome, "보행노인 중상·사망률 및 치사율 및 사고율.csv",
+          row.names = FALSE,
+          fileEncoding = "CP949")
+
+wb4 <- createWorkbook()
+
+addWorksheet(wb4, "accident")
+writeData(wb4, "accident", accident)
+
+addWorksheet(wb4, "severity")
+writeData(wb4, "severity", severity)
+
+addWorksheet(wb4, "fatality")
+writeData(wb4, "fatality", fatality)
+
+addWorksheet(wb4, "rate")
+writeData(wb4, "rate", rate)
+
+addWorksheet(wb4, "accident_outcome")
+writeData(wb4, "accident_outcome", accident_outcome)
+
+saveWorkbook(wb4, "severity.xlsx", overwrite = TRUE)
+
+# 5. 보행위험노출지수와 보행노인 중상사망률 및 치사율 분석(상관, 회귀)----
+
+# 분석 데이터 통합
+validation <- TVI2 %>%
+  left_join(accident_outcome, by = "행정구역")
+
+# Pearson 상관분석
+cor.test(validation$TVI, validation$`보행노인 중상사망률`)
+cor.test(validation$TVI, validation$치사율)
+cor.test(validation$TVI, validation$사고율)
+
+# 회귀분석
+model1 <- lm(`보행노인 중상사망률` ~ TVI, data = validation)
+model2 <- lm(치사율 ~ TVI, data = validation)
+model3 <- lm(사고율 ~ TVI, data = validation)
+
+summary(model1)
+summary(model2)
+summary(model3)
