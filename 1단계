@@ -293,24 +293,66 @@ TVI2 <- TVI %>%
 
 View(TVI2)
 
-# TVI3: 가중치 없이 보행위험노출지수 계산
+# 가중치 산출: 엔트로피
 
-TVI3 <- TVI2 %>%
-  mutate(
-    보행위험노출지수 = (
-      `고령 인구 밀도` +
-        `안전 인프라 부족도` +
-        `보행노인 중상사망 건수`
-    ) * 100
+# 1. 분석 대상 지역 수
+m <- nrow(entropy_complete)
+
+# 2. 지표별 비중 산출
+p <- sweep(entropy_complete, 2, colSums(entropy_complete), "/")
+
+# 3. 엔트로피 산출
+k <- 1 / log(m)
+
+E <- sapply(p, function(x) {
+  -k * sum(x[x > 0] * log(x[x > 0]))
+})
+
+# 4. 다양성 산출
+d <- 1 - E
+
+# 5. 가중치 산출
+w <- d / sum(d)
+
+# 6. 결과 확인
+weight_result <- data.frame(
+  지표 = names(w),
+  엔트로피 = as.numeric(E),
+  다양성 = as.numeric(d),
+  가중치 = as.numeric(w)
+)
+
+print(weight_result)
+
+# TVI3: 보행위험노출지수 계산
+
+# 1. 엔트로피 가중치 적용
+weight <- c(
+  0.1714880,  # 고령 인구 밀도
+  0.6234002,  # 보행노인 중상사망 건수
+  0.2051118   # 안전 인프라 부족도
+)
+
+# 2. 지역별 보행위험노출지수 계산
+TVI3 <- data.frame(
+  시도명 = TVI2$시도명,
+  보행위험노출지수 = as.numeric(
+    as.matrix(TVI2[, c(
+      "고령 인구 밀도",
+      "보행노인 중상사망 건수",
+      "안전 인프라 부족도"
+    )]) %*% weight * 100
   )
+)
 
+# 3. 결과 확인
+print(TVI3)
 View(TVI3)
 
 # 보행위험노출지수 저장
 
 write.csv(
-  TVI3, "보행위험노출지수_임시.csv",
+  TVI3, "보행위험노출지수.csv",
   row.names = FALSE,
   fileEncoding = "CP949"
 )
-
