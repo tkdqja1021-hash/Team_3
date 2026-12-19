@@ -4,10 +4,10 @@ P실무 3조 저장소입니다. 시군구별 고령 보행자 교통사고 위�
 
 ## 최종 결과물
 
-- **최종 대시보드**: [`dashboard/고령보행자_중증외상_예방플랫폼_최종.html`](dashboard/고령보행자_중증외상_예방플랫폼_최종.html)
-- **배포 주소**: [tkdqja1021-hash.github.io/Team_3/dashboard/고령보행자_중증외상_예방플랫폼_최종.html](https://tkdqja1021-hash.github.io/Team_3/dashboard/%EA%B3%A0%EB%A0%B9%EB%B3%B4%ED%96%89%EC%9E%90_%EC%A4%91%EC%A6%9D%EC%99%B8%EC%83%81_%EC%98%88%EB%B0%A9%ED%94%8C%EB%9E%AB%ED%8F%BC_%EC%B5%9C%EC%A2%85.html)
+- **최종 대시보드**: [`dashboard/프로토타입_최종.html`](dashboard/프로토타입_최종.html)
+- **배포 주소 (포스터 QR)**: [tkdqja1021-hash.github.io/Team_3/dashboard/](https://tkdqja1021-hash.github.io/Team_3/dashboard/)
 
-`dashboard/` 안의 `index.html`(12월 10일)과 `고령보행자_중증외상_예방플랫폼.html`(12월 16일)은 이전 버전입니다.
+`dashboard/index.html`은 위 주소에서 최종 대시보드로 넘겨 주는 페이지입니다. `이전버전_1210.html`(12월 10일), `이전버전_1216.html`(12월 16일), `이전버전_1219.html`(12월 19일)은 이전 버전입니다. 포스터 QR이 끊기지 않도록 `프로토타입_최종.html`과 `index.html`의 이름은 바꾸지 마세요.
 
 ## 사용법
 
