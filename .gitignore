@@ -1,0 +1,18 @@
+# 인증키: 각자 컴퓨터에만 둡니다
+.env
+.env.*
+
+# 질병관리청 원시자료와 압축 파일: 이용 조건상 공유 금지
+*.sav
+*.SAV
+*.zip
+환자_데이터.numbers
+
+# macOS가 만드는 파일
+.DS_Store
+__MACOSX/
+
+# R 작업 파일
+.Rhistory
+.RData
+.Rproj.user/
